@@ -251,7 +251,7 @@ def cmd_hook(event_name: str) -> None:
                 action_id = make_pending_action_id(parsed)
                 summary = extract_tool_summary(parsed)
                 tuid = extract_tool_identity(parsed)
-                add_pending_action(action_id, tool_name, summary, tuid)
+                add_pending_action(action_id, tool_name, summary, tuid, project=parsed.get("project", ""))
                 print(f"[AgentWatch] Approval candidate registered: {tool_name}", flush=True)
                 print(f"[AgentWatch] Waiting {delay_seconds}s to see whether PostToolUse arrives.", flush=True)
 
@@ -299,7 +299,7 @@ def cmd_hook(event_name: str) -> None:
             source = "hook_stop"
 
         # Build message.
-        msg = build_message(final_type, parsed, danger_info, drift_info, failure_info, config=config)
+        msg = build_message(final_type, parsed, danger_info, drift_info, failure_info, config=config, project=parsed.get("project", ""))
 
         # Decide whether to notify.
         notified = should_send_notification(final_type, npolicy) and not away_suppresses(final_type, config)
@@ -1155,18 +1155,19 @@ def cmd_pending_check(args: argparse.Namespace) -> None:
     timeout_notify = approval_cfg.get("timeout_watch_notify", False)
     summary = action.get("summary", "等待用户允许操作")
     tool_name = action.get("tool_name", "")
+    project = action.get("project", "")
 
     if timeout_notify:
         # User has opted in to timeout → push permission_required (respects persona).
         etype = "permission_required"
         source = "pending_pretooluse_timeout"
-        msg = build_message(etype, extra_summary=summary, config=config)
+        msg = build_message(etype, extra_summary=summary, config=config, project=project)
         notified = True
     else:
         # Default: log-only (possible_permission_wait).  No Watch push.
         etype = "possible_permission_wait"
         source = "pending_pretooluse_timeout_log_only"
-        msg = build_message(etype, extra_summary=summary, config=config)
+        msg = build_message(etype, extra_summary=summary, config=config, project=project)
         notified = False
 
     # Log the event.
@@ -1343,10 +1344,10 @@ def build_parser() -> argparse.ArgumentParser:
     persona_sub.add_parser("off", help="Disable persona (use default messages)")
 
     p_set = persona_sub.add_parser("set", help="Set persona theme")
-    p_set.add_argument("theme", choices=["boss", "heir_male", "heir_female", "emperor", "palace"])
+    p_set.add_argument("theme", choices=[t for t in _VALID_THEMES if t != "off"])
 
     p_test = persona_sub.add_parser("test", help="Preview persona text without pushing")
-    p_test.add_argument("event", choices=["permission", "done", "danger", "drift", "failure"])
+    p_test.add_argument("event", choices=["permission", "input", "attention", "done", "danger", "drift", "failure"])
 
     # away
     p_away = sub.add_parser("away", help="Toggle Away mode (suppress normal pushes, keep critical)")
@@ -1427,6 +1428,8 @@ def main() -> None:
             # Map short event names to internal event_types.
             event_map = {
                 "permission": "permission_required",
+                "input": "input_required",
+                "attention": "attention_required",
                 "done": "task_done",
                 "danger": "danger",
                 "drift": "drift",

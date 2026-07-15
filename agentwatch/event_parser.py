@@ -2,10 +2,29 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from typing import Any
 
 from agentwatch.utils import flatten_strings
+
+
+def extract_project(raw: dict[str, Any] | None) -> str:
+    """Derive a short project name from a hook payload's ``cwd``.
+
+    Claude Code includes the session working directory as top-level ``cwd``.
+    We use its final path component (e.g. C:\\Users\\me\\my-app → "my-app")
+    so notifications can tell concurrently-running projects apart.
+    Returns "" when cwd is absent.
+    """
+    if not raw:
+        return ""
+    cwd = raw.get("cwd", "") or raw.get("workspace", "") or ""
+    if not isinstance(cwd, str) or not cwd:
+        return ""
+    # Normalize separators, strip trailing slashes, take the last component.
+    name = os.path.basename(cwd.replace("\\", "/").rstrip("/"))
+    return name
 
 
 def parse_event(raw: dict[str, Any] | None, event_name: str) -> dict[str, Any]:
@@ -32,6 +51,7 @@ def parse_event(raw: dict[str, Any] | None, event_name: str) -> dict[str, Any]:
         "tool_input": {},
         "has_error": False,
         "parsed": True,
+        "project": extract_project(raw),
         "raw_event": raw or {},
     }
 

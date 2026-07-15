@@ -165,6 +165,7 @@ def add_pending_action(
     tool_name: str,
     summary: str,
     tool_use_id: str = "",
+    project: str = "",
 ) -> dict[str, Any]:
     """Register a new pending approval candidate.
 
@@ -179,6 +180,7 @@ def add_pending_action(
         "tool_name": tool_name,
         "tool_use_id": tool_use_id,
         "summary": summary[:160] if len(summary) > 160 else summary,
+        "project": project,
         "status": "pending",
         "notified": False,
         "cleared_at": None,

@@ -16,10 +16,11 @@ THEME_NAMES: dict[str, str] = {
     "heir_female": "大小姐版",
     "emperor":     "皇上版",
     "palace":      "甄嬛版",
+    "cultivation": "修仙版",
 }
 
 # Order for menu display.
-THEME_ORDER = ["off", "boss", "heir_male", "heir_female", "emperor", "palace"]
+THEME_ORDER = ["off", "boss", "heir_male", "heir_female", "emperor", "palace", "cultivation"]
 
 # ── Persona templates ───────────────────────────────────────────────────
 #
@@ -32,6 +33,10 @@ PERSONAS: dict[str, dict[str, dict[str, str]]] = {
         "permission_required": {
             "title": "总裁快签字",
             "body": "总裁！没有您的签字，整个项目组一步都不敢往前走！\n建议：回电脑点击 Allow。",
+        },
+        "input_required": {
+            "title": "总裁请回话",
+            "body": "总裁！项目组已全部就位，就等您一句话往下走！\n建议：回电脑输入指示 / 回复。",
         },
         "task_done": {
             "title": "项目拿下了",
@@ -77,6 +82,10 @@ PERSONAS: dict[str, dict[str, dict[str, str]]] = {
             "title": "待您过目",
             "body": "少爷，这一步管家不敢擅自处理，还请您亲自点头。\n建议：回电脑点击 Allow。",
         },
+        "input_required": {
+            "title": "候少爷示下",
+            "body": "少爷，管家已备好一切，正等您开口吩咐下一步。\n建议：回电脑输入指示 / 回复。",
+        },
         "task_done": {
             "title": "事情办妥了",
             "body": "少爷，您吩咐的事已经办妥，请您验收。",
@@ -120,6 +129,10 @@ PERSONAS: dict[str, dict[str, dict[str, str]]] = {
         "permission_required": {
             "title": "待您过目",
             "body": "大小姐，这一步管家不敢擅自处理，还请您亲自点头。\n建议：回电脑点击 Allow。",
+        },
+        "input_required": {
+            "title": "候大小姐示下",
+            "body": "大小姐，管家已备好一切，正等您开口吩咐下一步。\n建议：回电脑输入指示 / 回复。",
         },
         "task_done": {
             "title": "事情办妥了",
@@ -165,6 +178,10 @@ PERSONAS: dict[str, dict[str, dict[str, str]]] = {
             "title": "奏请御批",
             "body": "皇上，奴才这儿有道折子，非您御批不可。\n请回电脑点击 Allow。",
         },
+        "input_required": {
+            "title": "恭候圣谕",
+            "body": "皇上，奴才已候在殿外，只等您金口一开，示下下一步。\n建议：回电脑输入旨意 / 回复。",
+        },
         "task_done": {
             "title": "差事办妥",
             "body": "皇上，差事已经办妥，就等您御览。",
@@ -209,6 +226,10 @@ PERSONAS: dict[str, dict[str, dict[str, str]]] = {
             "title": "请主子示下",
             "body": "主子，这一步内务府不敢擅自做主，还请您回电脑示下。",
         },
+        "input_required": {
+            "title": "候主子吩咐",
+            "body": "主子，奴才已在旁候着，只等您一句话，好接着办下一步。\n建议：回电脑输入示下 / 回复。",
+        },
         "task_done": {
             "title": "差事已成",
             "body": "主子吩咐的差事已经办妥，现呈上请您过目。",
@@ -244,6 +265,55 @@ PERSONAS: dict[str, dict[str, dict[str, str]]] = {
         "permission_denied": {
             "title": "示下已回",
             "body": "主子没有准这一步，内务府不敢再动。",
+        },
+    },
+
+    # ── cultivation — 修仙版（原创炼丹修仙风，AI 自称药童/记名弟子）──────
+    # 全部原创设定，不含任何小说人物或专有名词，仅取通用修仙意象。
+    "cultivation": {
+        "permission_required": {
+            "title": "候道友开阵",
+            "body": "道友，此处禁制非您亲启不可，弟子不敢擅动。\n建议：回洞府点击 Allow 开阵放行。",
+        },
+        "input_required": {
+            "title": "候道友传讯",
+            "body": "道友，弟子已停炉待命，正候您传讯示下下一步。\n建议：回洞府输入指示 / 回复。",
+        },
+        "task_done": {
+            "title": "丹已出炉",
+            "body": "道友，这一炉丹药已然炼成，请您出关查验。\n建议：回电脑验收成果。",
+        },
+        "attention_required": {
+            "title": "请道友示下",
+            "body": "道友，此步玄机弟子参悟不透，还请您回洞府示下。\n建议：回电脑处理。",
+        },
+        "guard_blocked": {
+            "title": "已替道友封阵",
+            "body": "道友！有外道欲闯禁地、动您法宝，弟子擅自布阵拦下了。\n建议：如确需取用，请回电脑手动撤阵放行。",
+        },
+        "danger": {
+            "title": "有人擅闯禁地",
+            "body": "道友，有人触动了洞府禁制，此步凶险，不宜由其自专。\n建议：立即回电脑确认。",
+        },
+        "drift": {
+            "title": "剑走偏锋了",
+            "body": "道友，弟子炼着炼着心念偏了，再不收势恐要另起炉灶。\n建议：收窄任务范围。",
+        },
+        "failure": {
+            "title": "连番走火",
+            "body": "道友，这一路连番走火入魔，弟子已力有不逮。\n建议：回电脑查看阻塞缘由。",
+        },
+        "info": {
+            "title": "尚在闭关",
+            "body": "道友安心，丹火平稳、法阵无恙，您可继续参禅悟道。",
+        },
+        "possible_permission_wait": {
+            "title": "传讯未回",
+            "body": "道友，那道传讯玉简还悬着，许是在候您法旨，也许弟子仍在炼制。\n建议：得空回洞府看一眼。",
+        },
+        "permission_denied": {
+            "title": "法旨已回",
+            "body": "道友未准此步，弟子不敢再动丹炉。",
         },
     },
 }

@@ -10,6 +10,7 @@ from agentwatch.persona import apply_persona
 # Mapping from event_type to notification title and body template logic.
 TITLE_MAP = {
     "permission_required": "需要权限",
+    "input_required": "等你回复",
     "attention_required": "Agent 需要你处理",
     "task_done": "任务完成",
     "guard_blocked": "已拦截高风险操作",
@@ -18,6 +19,21 @@ TITLE_MAP = {
     "failure": "可能卡住",
     "possible_permission_wait": "疑似等待权限",
     "permission_denied": "权限已拒绝",
+}
+
+# A distinct visual badge per state, prefixed to the title so different
+# interaction states are instantly recognizable at a glance on the Watch.
+STATE_BADGES = {
+    "permission_required": "🔴",   # 需要批准（yes/no、多选项）
+    "input_required": "💬",        # 等你打字回复（继续/输入）
+    "attention_required": "🟡",    # 需要你注意
+    "task_done": "✅",             # 项目完成
+    "possible_permission_wait": "⏳",
+    "guard_blocked": "🛡️",
+    "danger": "⚠️",
+    "drift": "🧭",
+    "failure": "❗",
+    "permission_denied": "🚫",
 }
 
 
@@ -29,6 +45,7 @@ def build_message(
     failure_info: dict[str, Any] | None = None,
     extra_summary: str = "",
     config: dict[str, Any] | None = None,
+    project: str = "",
 ) -> dict[str, str]:
     """Generate a Watch notification {title, body}.
 
@@ -41,6 +58,10 @@ def build_message(
         Optional tool summary for permission_required body (e.g. "Bash: cd ~/...")
     config : dict | None
         Optional config dict for persona overlay.
+    project : str
+        Optional project name; when set, it is prefixed to the title as
+        "【project】…" so notifications from concurrently-running projects
+        can be told apart at a glance.
     """
     title = TITLE_MAP.get(event_type, "AgentWatch 提醒")
     body = _build_body(event_type, parsed, danger_info, drift_info, failure_info, extra_summary)
@@ -48,6 +69,16 @@ def build_message(
     # Apply persona overlay if configured.
     if config is not None:
         title, body = apply_persona(event_type, title, body, config)
+
+    # Prefix the project name so multiple concurrent projects are distinguishable.
+    if project:
+        title = f"【{project}】{title}"
+
+    # Prefix a state badge so different interaction states are instantly
+    # distinguishable at a glance (batch approvals vs. input vs. done, …).
+    badge = STATE_BADGES.get(event_type, "")
+    if badge:
+        title = f"{badge}{title}"
 
     return {"title": title, "body": body}
 
@@ -62,6 +93,8 @@ def _build_body(
 ) -> str:
     if event_type == "permission_required":
         return _body_permission(parsed, extra_summary)
+    if event_type == "input_required":
+        return _body_input(parsed)
     if event_type == "attention_required":
         return _body_attention(parsed)
 
@@ -113,6 +146,21 @@ def _body_permission(parsed: dict[str, Any] | None, extra_summary: str = "") -> 
         f"风险：中\n"
         f"建议：回电脑点击 Allow / Yes"
     )
+
+
+def _body_input(parsed: dict[str, Any] | None) -> str:
+    """Body for input_required — agent is idle, waiting for you to type a reply."""
+    raw = parsed or {}
+    notification = raw.get("raw_event", {}).get("notification", {})
+    msg = ""
+    if isinstance(notification, dict):
+        msg = notification.get("message", "") or notification.get("body", "")
+    if not msg:
+        msg = raw.get("raw_event", {}).get("message", "") if isinstance(raw.get("raw_event"), dict) else ""
+    summary = f"Agent 正在等你回复：{msg}" if msg else "Agent 已停下，正在等你输入下一步指示"
+    if len(summary) > 80:
+        summary = summary[:77] + "..."
+    return f"{summary}\n风险：低\n建议：回电脑输入内容 / 回复"
 
 
 def _body_attention(parsed: dict[str, Any] | None) -> str:

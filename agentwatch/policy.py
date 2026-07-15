@@ -194,7 +194,7 @@ def should_send_notification(event_type: str, npolicy: dict[str, Any]) -> bool:
     # actionable mode — only push truly interactive events.
     if event_type == "task_done" and npolicy.get("notify_on_task_done", True):
         return True
-    if event_type in ("permission_required", "attention_required") and npolicy.get("notify_on_interactive_attention", True):
+    if event_type in ("permission_required", "input_required", "attention_required") and npolicy.get("notify_on_interactive_attention", True):
         return True
 
     # danger / drift / failure are silent in actionable mode.
@@ -209,6 +209,7 @@ def should_send_notification(event_type: str, npolicy: dict[str, Any]) -> bool:
 CRITICAL_EVENT_TYPES: frozenset[str] = frozenset({
     "failure",
     "permission_required",
+    "input_required",
     "attention_required",
 })
 
