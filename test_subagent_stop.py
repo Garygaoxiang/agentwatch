@@ -26,14 +26,18 @@ BASE = {
 }
 
 
-def run_hook(event, **extra):
+def run_hook(event, _real_log=False, **extra):
     """Invoke the hook in-process; return (logged_entry, pushes_sent)."""
     pushes = []
     send = "dispatch" if hasattr(C, "dispatch") else "send_bark"
     real_send, real_log, real_stdin = getattr(C, send), C.append_event, sys.stdin
     logged = []
     setattr(C, send, lambda title, b, nc: (pushes.append(title), True)[1])
-    C.append_event = logged.append
+    if _real_log:
+        real_append = real_log
+        C.append_event = lambda e: (logged.append(e), real_append(e))[0]
+    else:
+        C.append_event = logged.append
     sys.stdin = io.StringIO(json.dumps({**BASE, "hook_event_name": event, **extra}))
     try:
         C.cmd_hook(event)
@@ -110,8 +114,15 @@ def main():
     _, d = run_hook("PreToolUse", **{**ask_tool, "prompt_id": qid2})
     assert len(c) == 1 and d == [], f"order-independent dedup failed: {c} {d}"
 
+    # A lone surrogate used to raise inside append_event, which aborted the
+    # hook before it could notify — one odd character cost a whole push.
+    surrogate = "finished " + chr(0xDCAA) + " ok"
+    _, s1 = run_hook("Stop", _real_log=True, prompt_id="selftest-turn-0005",
+                     last_assistant_message=surrogate)
+    assert len(s1) == 1, f"an unencodable character must not cost the push, got {s1}"
+
     print("OK - main session pushes, nested subagent silent, "
-          "Stop unchanged, one push per turn, question deduped")
+          "Stop unchanged, one push per turn, question deduped, bad chars survive")
 
 
 if __name__ == "__main__":

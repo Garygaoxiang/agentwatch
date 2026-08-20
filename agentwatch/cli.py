@@ -343,26 +343,38 @@ def cmd_hook(event_name: str) -> None:
             "persona_theme": (config.get("persona", {}) or {}).get("theme", "off") if (config.get("persona", {}) or {}).get("enabled") else "off",
             "raw_event": raw or {},
         }
-        append_event(log_entry)
+        # Writing the log must never cost the user a notification, so the push
+        # goes out even when logging failed.
+        try:
+            append_event(log_entry)
+        except Exception as log_exc:
+            _record_hook_error(event_name, log_exc)
 
         if notified and final_type != "info":
             dispatch(msg["title"], msg["body"], nc)
 
     except Exception as exc:
-        # Claude Code swallows hook stderr, so a crash here is otherwise
-        # invisible -- the hook simply stops notifying with no trace.
         print(f"[AgentWatch] ERROR in hook processing: {exc}", file=sys.stderr, flush=True)
-        try:
-            import traceback
-            from agentwatch.config import LOGS_DIR
-            LOGS_DIR.mkdir(parents=True, exist_ok=True)
-            with open(LOGS_DIR / "hook_errors.log", "a", encoding="utf-8") as fh:
-                fh.write(f"{timestamp_iso()} {event_name}: {exc}" + chr(10))
-                traceback.print_exc(file=fh)
-        except Exception:
-            pass
+        _record_hook_error(event_name, exc)
 
     raise SystemExit(0)
+
+
+def _record_hook_error(event_name: str, exc: Exception) -> None:
+    """Persist a hook failure.
+
+    Claude Code swallows hook stderr, so without this a broken hook just stops
+    notifying and leaves nothing behind to debug.  Best-effort, never raises.
+    """
+    try:
+        import traceback
+        from agentwatch.config import LOGS_DIR
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        with open(LOGS_DIR / "hook_errors.log", "a", encoding="utf-8", errors="replace") as fh:
+            fh.write(f"{timestamp_iso()} {event_name}: {exc}" + chr(10))
+            traceback.print_exc(file=fh)
+    except Exception:
+        pass
 
 
 def _push_moment(final_type: str, raw: dict[str, Any] | None) -> str:

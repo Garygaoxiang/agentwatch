@@ -62,7 +62,12 @@ def append_event(event: dict[str, Any]) -> None:
             safe["raw_event"] = json.loads(redacted)
         except Exception:
             pass  # If redaction fails, write the original — better than crashing.
-    with open(EVENTS_LOG, "a", encoding="utf-8") as fh:
+    # errors="replace": Claude Code payloads can carry lone surrogates (a
+    # transcript that survived a lossy decode), and encoding one raises.  That
+    # used to abort the hook before it could notify, so a single odd character
+    # silently cost the user a push.  Mangling one character beats losing the
+    # event and the notification with it.
+    with open(EVENTS_LOG, "a", encoding="utf-8", errors="replace") as fh:
         fh.write(json.dumps(safe, ensure_ascii=False) + "\n")
 
 
@@ -80,7 +85,7 @@ def load_state() -> dict[str, Any]:
 def save_state(state: dict[str, Any]) -> None:
     """Persist state dict to state.json."""
     _ensure_logs_dir()
-    with open(STATE_FILE, "w", encoding="utf-8") as fh:
+    with open(STATE_FILE, "w", encoding="utf-8", errors="replace") as fh:
         json.dump(state, fh, ensure_ascii=False, indent=2)
 
 
