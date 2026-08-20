@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import PurePath
 from typing import Any
 
+from agentwatch.classifier import notification_type
 from agentwatch.persona import apply_persona
 
 
@@ -106,7 +107,12 @@ def describe_request(raw: dict[str, Any] | None) -> str:
         return f"{verb}：{tool_name or '操作'} — {_tool_target(tool_name, tool_input)}"
 
     if event == "Notification":
-        kind = NOTIFICATION_KIND.get(raw.get("notificationType", ""))
+        # A pending AskUserQuestion arrives as a permission_prompt, but "click
+        # Allow" describes it badly -- there is a question waiting, not a
+        # permission to grant.  The options live in the PreToolUse payload.
+        if "AskUserQuestion" in (raw.get("message") or ""):
+            return "要你回答一个选择题"
+        kind = NOTIFICATION_KIND.get(notification_type(raw))
         if kind:
             return kind
         message = raw.get("message") or raw.get("title") or ""

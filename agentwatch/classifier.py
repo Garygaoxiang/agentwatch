@@ -70,6 +70,17 @@ NOTIFICATION_TYPE_MAP: dict[str, str] = {
 }
 
 
+def notification_type(raw: dict[str, Any] | None) -> str:
+    """Read the Notification kind from a hook payload.
+
+    The hook input spells it snake_case (notification_type), matching
+    hook_event_name and tool_name; the camelCase spelling is accepted too so a
+    future rename cannot silently turn the lookup below into dead code.
+    """
+    raw = raw or {}
+    return raw.get("notification_type") or raw.get("notificationType") or ""
+
+
 def classify(parsed: dict[str, Any]) -> str:
     """Return an event-type label for the parsed event.
 
@@ -98,7 +109,7 @@ def classify(parsed: dict[str, Any]) -> str:
         # over keyword-scanning the message text, which cannot tell "agent
         # finished" from "agent needs you" and reads housekeeping pings
         # (auth_success, quota_auto_resume_*) as things worth a buzz.
-        kind = (parsed.get("raw_event") or {}).get("notificationType", "")
+        kind = notification_type(parsed.get("raw_event"))
         if kind in NOTIFICATION_TYPE_MAP:
             return NOTIFICATION_TYPE_MAP[kind]
         if kind:

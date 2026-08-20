@@ -84,26 +84,27 @@ def save_state(state: dict[str, Any]) -> None:
         json.dump(state, fh, ensure_ascii=False, indent=2)
 
 
-def claim_turn_done(prompt_id: str) -> bool:
-    """Claim the 'turn finished' notification for *prompt_id*.
+def claim_once(key: str) -> bool:
+    """Claim the single push for *key*, returning True for the first caller.
 
-    Claude Desktop runs the main session in agent mode, so one finished turn
-    can raise both Stop and SubagentStop.  Both are wired up so a notification
-    never depends on which one arrives, and this claim keeps the user from
-    getting two pushes for the same turn.  True for the first caller only.
+    Claude Code raises several hooks for one real-world moment: a finished turn
+    can arrive as both Stop and SubagentStop, and a pending AskUserQuestion
+    arrives as both PreToolUse and a permission Notification.  All of them are
+    wired up so a push never depends on which hook shows up first, and this
+    claim keeps the user from being buzzed twice for the same moment.
 
-    An empty prompt_id (manual invocation, older Claude Code) always wins --
-    dropping those would silently lose real notifications.
+    An empty key (manual invocation, older Claude Code with no prompt_id)
+    always wins -- dropping those would silently lose real notifications.
     """
-    if not prompt_id:
+    if not key:
         return True
     state = load_state()
     seen = state.get("notified_prompt_ids", [])
-    if prompt_id in seen:
+    if key in seen:
         return False
     # ponytail: last 50 covers any overlapping hooks; bump if turns ever fan
     # out wider than that.
-    state["notified_prompt_ids"] = (seen + [prompt_id])[-50:]
+    state["notified_prompt_ids"] = (seen + [key])[-50:]
     save_state(state)
     return True
 

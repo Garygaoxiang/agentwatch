@@ -54,7 +54,7 @@ from agentwatch.store import (
     tail_logs,
     EVENTS_LOG,
     add_pending_action,
-    claim_turn_done,
+    claim_once,
     clear_pending_action_by_match,
     get_pending_action,
     mark_pending_notified,
@@ -321,9 +321,10 @@ def cmd_hook(event_name: str) -> None:
         # Decide whether to notify.
         notified = should_send_notification(final_type, npolicy) and not away_suppresses(final_type, config)
 
-        # One turn can raise both Stop and SubagentStop -- push only once.
-        if notified and final_type == "task_done":
-            if not claim_turn_done((raw or {}).get("prompt_id", "")):
+        # Several hooks can describe one real-world moment; push only once.
+        if notified:
+            moment = _push_moment(final_type, raw)
+            if moment and not claim_once(moment):
                 notified = False
                 source += "_duplicate"
 
@@ -362,6 +363,32 @@ def cmd_hook(event_name: str) -> None:
             pass
 
     raise SystemExit(0)
+
+
+def _push_moment(final_type: str, raw: dict[str, Any] | None) -> str:
+    """Identify the real-world moment this event describes, for deduping.
+
+    Returns "" when an event should never be deduped against another.  Keyed on
+    prompt_id so the claim is scoped to a single turn.
+    """
+    raw = raw or {}
+    prompt_id = raw.get("prompt_id", "")
+    if not prompt_id:
+        return ""
+
+    # A finished turn: Stop and SubagentStop both fire under Claude Desktop.
+    if final_type == "task_done":
+        return f"{prompt_id}:done"
+
+    # A pending question: PreToolUse names the tool, and the permission
+    # Notification names it in its message text.
+    asking = raw.get("tool_name") == "AskUserQuestion" or (
+        "AskUserQuestion" in (raw.get("message") or "")
+    )
+    if asking:
+        return f"{prompt_id}:ask"
+
+    return ""
 
 
 def _spawn_pending_checker(action_id: str, delay_seconds: int) -> None:

@@ -91,8 +91,27 @@ def main():
     _, third = run_hook("Stop", prompt_id="selftest-turn-0002")
     assert len(third) == 1, f"a new turn must push, got {third}"
 
+    # One pending AskUserQuestion raises both PreToolUse and a permission
+    # Notification — the user must be buzzed once, whichever arrives first.
+    qid = "selftest-turn-0003"
+    ask_tool = {"prompt_id": qid, "tool_name": "AskUserQuestion",
+                "tool_input": {"questions": [{"question": "q", "multiSelect": False,
+                                              "options": [{"label": "a"}, {"label": "b"}]}]}}
+    ask_notif = {"prompt_id": qid, "notification_type": "permission_prompt",
+                 "message": "Claude needs your permission to use AskUserQuestion"}
+    _, a = run_hook("PreToolUse", **ask_tool)
+    _, b = run_hook("Notification", **ask_notif)
+    assert len(a) == 1, f"the question must push, got {a}"
+    assert b == [], f"the same question must not push twice, got {b}"
+
+    # Order must not matter: Notification first works the same way.
+    qid2 = "selftest-turn-0004"
+    _, c = run_hook("Notification", **{**ask_notif, "prompt_id": qid2})
+    _, d = run_hook("PreToolUse", **{**ask_tool, "prompt_id": qid2})
+    assert len(c) == 1 and d == [], f"order-independent dedup failed: {c} {d}"
+
     print("OK - main session pushes, nested subagent silent, "
-          "Stop unchanged, one push per turn")
+          "Stop unchanged, one push per turn, question deduped")
 
 
 if __name__ == "__main__":
