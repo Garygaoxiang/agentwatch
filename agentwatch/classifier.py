@@ -54,6 +54,22 @@ def _scan_notification_text(raw_text: str) -> str:
     return "attention_required"
 
 
+# Notification.notificationType -> AgentWatch event type.  Anything Claude Code
+# sends that is not listed here is housekeeping and stays silent (info).
+NOTIFICATION_TYPE_MAP: dict[str, str] = {
+    "permission_prompt": "permission_required",
+    "worker_permission_prompt": "permission_required",
+    "agent_needs_input": "attention_required",
+    "elicitation_response": "attention_required",
+    # Idle means you have not replied yet — you already know that.  The case
+    # worth a buzz ("it finished while you were away") is Stop/SubagentStop.
+    "idle_prompt": "info",
+    # Completion routes to task_done so it shares the per-turn dedup with
+    # Stop/SubagentStop instead of pushing a second time.
+    "agent_completed": "task_done",
+}
+
+
 def classify(parsed: dict[str, Any]) -> str:
     """Return an event-type label for the parsed event.
 
@@ -78,6 +94,15 @@ def classify(parsed: dict[str, Any]) -> str:
         return "permission_denied"
 
     if event_name == "Notification":
+        # notificationType is the authoritative field Claude Code sets; trust it
+        # over keyword-scanning the message text, which cannot tell "agent
+        # finished" from "agent needs you" and reads housekeeping pings
+        # (auth_success, quota_auto_resume_*) as things worth a buzz.
+        kind = (parsed.get("raw_event") or {}).get("notificationType", "")
+        if kind in NOTIFICATION_TYPE_MAP:
+            return NOTIFICATION_TYPE_MAP[kind]
+        if kind:
+            return "info"
         raw_text = parsed.get("raw_text", "")
         return _scan_notification_text(raw_text)
 

@@ -67,7 +67,31 @@ def main():
     assert describe_request({}) == ""
     assert describe_request({**CWD, "hook_event_name": "PostToolUse"}) == ""
 
-    print("OK - project tagged; done/asking, approve/single/multi all distinct")
+    # notificationType decides routing; housekeeping pings must not buzz.
+    from agentwatch.classifier import classify
+    from agentwatch.event_parser import parse_event
+    from agentwatch.policy import should_send_notification
+
+    def route(kind):
+        raw = {**CWD, "hook_event_name": "Notification", "notificationType": kind,
+               "message": "Claude needs your permission to use Bash"}
+        return classify(parse_event(raw, "Notification"))
+
+    assert route("permission_prompt") == "permission_required"
+    assert route("agent_needs_input") == "attention_required"
+    # Completion shares task_done so it dedups against Stop instead of double-pushing.
+    assert route("agent_completed") == "task_done"
+    # Idle is you not having replied yet, and auth/quota pings are housekeeping.
+    for quiet in ("idle_prompt", "auth_success", "quota_auto_resume_fired"):
+        assert route(quiet) == "info", quiet
+        assert not should_send_notification(route(quiet), {"mode": "actionable"}), quiet
+    # Older Claude Code sends no notificationType — keyword scan still covers it.
+    assert classify(parse_event({**CWD, "hook_event_name": "Notification",
+                                 "message": "Claude needs your permission to use Bash"},
+                                "Notification")) == "permission_required"
+
+    print("OK - project tagged; done/asking, approve/single/multi all distinct; "
+          "notification types routed, housekeeping silent")
 
 
 if __name__ == "__main__":
