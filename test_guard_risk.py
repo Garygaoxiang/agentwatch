@@ -131,8 +131,18 @@ def check_never_fails_open():
     if result.returncode == 2:
         return
     assert stdout, "hook stayed silent on a malformed payload: the command would run"
-    decision = json.loads(stdout)["hookSpecificOutput"]["permissionDecision"]
-    assert decision == "deny", decision
+    # The hook also prints diagnostics, so pick the decision line out rather
+    # than parsing the whole stream.
+    decision = None
+    for line in stdout.splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                decision = json.loads(line)["hookSpecificOutput"]["permissionDecision"]
+                break
+            except Exception:
+                pass
+    assert decision == "deny", f"expected deny, got {decision!r} from: {stdout[:200]}"
 
 
 def main():
