@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import PurePath
 from typing import Any
 
 from agentwatch.persona import apply_persona
@@ -21,6 +22,110 @@ TITLE_MAP = {
 }
 
 
+# ── What is actually being asked ────────────────────────────────────────
+#
+# A push that only says "waiting for you" is useless from across the room:
+# you cannot tell a finished run from a yes/no prompt from a 4-way pick.
+# These helpers turn the raw hook payload into one concrete line, built from
+# real payload fields rather than persona flavour text.
+
+# Notification.notificationType -> what the user actually has to do.
+NOTIFICATION_KIND = {
+    "permission_prompt": "要你点 Allow 授权",
+    "worker_permission_prompt": "子任务要你授权",
+    "agent_needs_input": "要你输入内容才能继续",
+    "idle_prompt": "空闲挂着，没人操作",
+    "agent_completed": "已跑完",
+    "elicitation_response": "MCP 服务端要你填信息",
+    "elicitation_complete": "MCP 输入已完成",
+}
+
+
+def project_name(raw: dict[str, Any] | None) -> str:
+    """Short project label for the notification title, from the session cwd."""
+    cwd = (raw or {}).get("cwd", "")
+    return PurePath(cwd).name if cwd else ""
+
+
+def _clip(text: str, limit: int = 60) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _tool_target(tool_name: str, tool_input: dict[str, Any]) -> str:
+    """Best one-line description of what a tool is about to touch."""
+    for key in ("command", "file_path", "path", "url", "pattern"):
+        if tool_input.get(key):
+            return _clip(tool_input[key])
+    return tool_name or "未知操作"
+
+
+def _describe_questions(questions: list[dict[str, Any]]) -> str:
+    """Spell out an AskUserQuestion prompt: single-pick vs multi-pick, and how many."""
+    if not questions:
+        return "要你回答一个问题"
+    if len(questions) > 1:
+        return f"要你回答 {len(questions)} 个问题，第一个：{_clip(questions[0].get('question', ''), 40)}"
+
+    q = questions[0]
+    options = q.get("options") or []
+    n = len(options)
+    labels = " / ".join(_clip(o.get("label", ""), 14) for o in options[:4])
+    if len(options) > 4:
+        labels += " …"
+    text = _clip(q.get("question", ""), 40)
+    if q.get("multiSelect"):
+        return f"要你多选（{n} 项里挑若干）：{text}" + (f" · {labels}" if labels else "")
+    return f"要你单选（{n} 选 1）：{text}" + (f" · {labels}" if labels else "")
+
+
+def _looks_like_question(text: str) -> bool:
+    """Whether the assistant signed off by asking something.
+
+    ponytail: last-character heuristic, deliberately dumb.  A false positive
+    only makes the line read "asked you something" on a finished run; upgrade
+    to reading the transcript if that ever grates.
+    """
+    lines = [ln.strip() for ln in str(text).splitlines() if ln.strip()]
+    return bool(lines) and lines[-1].rstrip("*_`）)】」")[-1:] in "?？"
+
+
+def describe_request(raw: dict[str, Any] | None) -> str:
+    """One line naming what kind of attention this event needs, or ""."""
+    raw = raw or {}
+    event = raw.get("hook_event_name", "")
+    tool_name = raw.get("tool_name", "") or ""
+    tool_input = raw.get("tool_input") or {}
+
+    # The multiple-choice picker carries the richest detail, so check it first.
+    if tool_name == "AskUserQuestion":
+        return _describe_questions(tool_input.get("questions") or [])
+
+    if event in ("PermissionRequest", "PermissionDenied"):
+        verb = "要你授权" if event == "PermissionRequest" else "你已拒绝"
+        return f"{verb}：{tool_name or '操作'} — {_tool_target(tool_name, tool_input)}"
+
+    if event == "Notification":
+        kind = NOTIFICATION_KIND.get(raw.get("notificationType", ""))
+        if kind:
+            return kind
+        message = raw.get("message") or raw.get("title") or ""
+        return _clip(message) if message else ""
+
+    if event in ("Stop", "SubagentStop"):
+        pending = raw.get("background_tasks") or []
+        parts = []
+        if _looks_like_question(raw.get("last_assistant_message", "")):
+            parts.append("跑完了，但最后一句在问你 — 要回你话才能继续")
+        else:
+            parts.append("跑完了，等你验收")
+        if pending:
+            parts.append(f"还有 {len(pending)} 个后台任务在跑")
+        return "；".join(parts)
+
+    return ""
+
+
 def build_message(
     event_type: str,
     parsed: dict[str, Any] | None = None,
@@ -29,6 +134,7 @@ def build_message(
     failure_info: dict[str, Any] | None = None,
     extra_summary: str = "",
     config: dict[str, Any] | None = None,
+    raw: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Generate a Watch notification {title, body}.
 
@@ -48,6 +154,17 @@ def build_message(
     # Apply persona overlay if configured.
     if config is not None:
         title, body = apply_persona(event_type, title, body, config)
+
+    # Say which project this came from -- several sessions push to one phone.
+    project = project_name(raw)
+    if project:
+        title = f"[{project}] {title}"
+
+    # And say concretely what is being asked, so the push is actionable from
+    # across the room instead of a generic "waiting for you".
+    detail = describe_request(raw)
+    if detail:
+        body = f"{body}\n{detail}"
 
     return {"title": title, "body": body}
 

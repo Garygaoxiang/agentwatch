@@ -243,6 +243,10 @@ def cmd_hook(event_name: str) -> None:
             elif drift_info:
                 final_type = "drift"
                 source = "hook_pretooluse_drift"
+            elif tool_name == "AskUserQuestion":
+                # The multiple-choice picker blocks the run until answered.
+                final_type = "attention_required"
+                source = "hook_ask_user_question"
             else:
                 final_type = "info"
                 source = "hook_pretooluse"
@@ -312,7 +316,7 @@ def cmd_hook(event_name: str) -> None:
             source = "hook_stop"
 
         # Build message.
-        msg = build_message(final_type, parsed, danger_info, drift_info, failure_info, config=config)
+        msg = build_message(final_type, parsed, danger_info, drift_info, failure_info, config=config, raw=raw)
 
         # Decide whether to notify.
         notified = should_send_notification(final_type, npolicy) and not away_suppresses(final_type, config)
