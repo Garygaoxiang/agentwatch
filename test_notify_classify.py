@@ -67,10 +67,12 @@ def check_project_labels():
 def main():
     # Which project the push came from.
     check_project_labels()
-    assert project_name(CWD) == "agentwatch", project_name(CWD)
+    # Derived, not hardcoded: the checkout is not always called "agentwatch".
+    here = Path(CWD["cwd"]).name
+    assert project_name(CWD) == here, project_name(CWD)
     assert project_name({}) == ""
     title = build_message("task_done", {}, raw=CWD)["title"]
-    assert title.startswith("[agentwatch]"), title
+    assert title.startswith(f"[{here}]"), title
 
     # Finished vs still wants something from you.
     done = describe_request({**CWD, "hook_event_name": "Stop",
