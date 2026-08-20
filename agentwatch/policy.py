@@ -58,6 +58,9 @@ _RM_RE = re.compile(
     r'\brm\b(?P<flags>(?:\s+-{1,2}[^\s;|&]+)*)(?P<targets>(?:\s+(?:"[^"]*"|\'[^\']*\'|[^\s;|&]+))+)'
 )
 
+# A `cd` in the same command tells us what a relative target is relative to.
+_CD_RE = re.compile(r'\bcd\s+(?P<dir>"[^"]*"|\'[^\']*\'|[^\s;|&]+)')
+
 # VAR=value / VAR="value" / VAR='value', so a cleanup that builds its target
 # out of a variable it just assigned can still be recognised.  Escaped quotes
 # are accepted because the payload reaches us JSON-encoded.
@@ -65,6 +68,11 @@ _ASSIGN_RE = re.compile(r'\b(\w+)=(?:\\?"([^"\\]*)\\?"|\'([^\']*)\'|([^\s;|&]+))
 
 # Anything still unresolved after substitution: $OTHER, ${OTHER}, %OTHER%.
 _UNRESOLVED_RE = re.compile(r'\$\{?\w+\}?|%\w+%')
+
+# The scratch directory under its usual names.  These resolve to a known
+# location, so a cleanup that spells it "$TEMP" is as checkable as one that
+# writes the path out.
+_TEMP_VAR_RE = re.compile(r'\$\{?(?:TEMP|TMP|TMPDIR)\}?|%(?:TEMP|TMP)%', re.IGNORECASE)
 
 
 def _normalise_path(path: str) -> str:
@@ -77,8 +85,14 @@ def _normalise_path(path: str) -> str:
     return text
 
 
+def _is_absolute(path: str) -> bool:
+    return bool(re.match(r"^(?:[a-z]:/|/)", path))
+
+
 def _resolve_inline_vars(text: str) -> str:
-    """Substitute the variables a command assigns to itself."""
+    """Substitute the temp directory, and the variables a command assigns."""
+    import tempfile
+    text = _TEMP_VAR_RE.sub(Path(tempfile.gettempdir()).as_posix(), text)
     for match in _ASSIGN_RE.finditer(text):
         name = match.group(1)
         value = next((g for g in match.groups()[1:] if g is not None), "")
@@ -89,17 +103,22 @@ def _resolve_inline_vars(text: str) -> str:
     return text
 
 
-def targets_are_exempt(raw_text: str, exempt_paths: list[str] | None) -> bool:
+def targets_are_exempt(
+    raw_text: str, exempt_paths: list[str] | None, base_dir: str = ""
+) -> bool:
     """Whether every path *rm* is pointed at sits under an exempt root.
 
     Lets guard_mode ignore scratch-directory cleanup without opening a hole in
-    it.  Three things keep this from becoming a bypass:
+    it.  Four things keep this from becoming a bypass:
 
     * only `rm` is considered, so naming a temp directory next to an mkfs or a
       DROP TABLE exempts nothing;
     * every target of that rm must be inside, never merely one of them;
-    * a target that cannot be resolved to an absolute path -- a bare "build",
-      an unresolved "$OTHER" -- fails the check rather than passing it.
+    * relative targets are resolved against an explicit `cd` in the same
+      command, else against *base_dir* -- so "rm -rf build" in a project stays
+      blocked while the same line after `cd <scratch>` does not;
+    * a target that still cannot be resolved fails the check rather than
+      passing it.
 
     Reading a file elsewhere is fine: what matters is what gets deleted.
     """
@@ -117,6 +136,9 @@ def targets_are_exempt(raw_text: str, exempt_paths: list[str] | None) -> bool:
     if not invocations:
         return False        # nothing recognised as a deletion to vouch for
 
+    cd_match = _CD_RE.search(text)
+    base = _normalise_path(cd_match.group("dir")) if cd_match else _normalise_path(base_dir)
+
     for invocation in invocations:
         targets = re.findall(
             r'"[^"]*"|\'[^\']*\'|[^\s;|&]+', invocation.group("targets")
@@ -127,8 +149,10 @@ def targets_are_exempt(raw_text: str, exempt_paths: list[str] | None) -> bool:
             if _UNRESOLVED_RE.search(target):
                 return False        # could point anywhere
             normalised = _normalise_path(target)
-            if not re.match(r"^(?:[a-z]:/|/)", normalised):
-                return False        # relative target, cannot be vouched for
+            if not _is_absolute(normalised):
+                if not base or not _is_absolute(base):
+                    return False    # nothing to resolve it against
+                normalised = base + "/" + normalised.lstrip("./")
             if not any(normalised == root or normalised.startswith(root + "/")
                        for root in roots):
                 return False

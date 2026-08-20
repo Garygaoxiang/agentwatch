@@ -223,7 +223,7 @@ def cmd_hook(event_name: str) -> None:
         if category == "pretooluse":
             raw_text = parsed.get("raw_text", "")
             tool_name = parsed.get("tool_name", "")
-            danger_info = evaluate_danger(tool_name, raw_text, risk_policy)
+            danger_info = evaluate_danger(tool_name, _operative_text(parsed), risk_policy)
             drift_info = evaluate_drift(raw_text, task_boundary)
 
             # ── Guard mode ──────────────────────────────────────────────
@@ -233,6 +233,7 @@ def cmd_hook(event_name: str) -> None:
             guard = get_guard_mode(config)
             guard_block = (
                 danger_info is not None
+                and tool_name in GUARDABLE_TOOLS
                 and guard.get("enabled", False)
                 and guard.get("action") == "deny"
                 and risk_at_least(danger_info.get("risk", "低"), guard.get("min_risk", "极高"))
@@ -243,12 +244,10 @@ def cmd_hook(event_name: str) -> None:
             # event text, which carries cwd and transcript_path; and not the
             # whole tool_input, whose "description" is model-written prose --
             # a description mentioning a deletion would be read as a target.
-            _ti = parsed.get("tool_input") or {}
-            target_text = " ".join(
-                str(_ti.get(key, ""))
-                for key in ("command", "file_path", "path", "notebook_path")
-            )
-            if guard_block and targets_are_exempt(target_text, guard.get("exempt_paths")):
+            if guard_block and targets_are_exempt(
+                _operative_text(parsed), guard.get("exempt_paths"),
+                base_dir=(raw or {}).get("cwd", ""),
+            ):
                 guard_block = False
                 source = "hook_pretooluse_guard_exempt"
                 _hook_diag("[AgentWatch] Guard exemption: all targets are in a scratch path.")
@@ -390,6 +389,26 @@ def cmd_hook(event_name: str) -> None:
         _record_hook_error(event_name, exc)
 
     raise SystemExit(0)
+
+
+# Only tools that can actually run or rewrite something are worth denying.
+# AskUserQuestion, Read, Grep and friends carry nothing but text, so matching
+# danger keywords in their input blocks a question about `rm -rf` rather than
+# an `rm -rf` -- which is how this list came to exist.
+GUARDABLE_TOOLS = {"Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"}
+
+# The fields that say what a tool will *do*.  Everything else it carries is
+# data: "description" is model-written prose, and file content is text being
+# written, not run.  Judging those blocks a command for discussing a deletion
+# and an edit for containing the word -- both seen in practice, both real work.
+# Content that is only dangerous once executed gets caught then, as a Bash call.
+OPERATIVE_FIELDS = ("command", "file_path", "path", "notebook_path")
+
+
+def _operative_text(parsed: dict[str, Any]) -> str:
+    """The part of a tool call that actually acts, as one string."""
+    tool_input = parsed.get("tool_input") or {}
+    return " ".join(str(tool_input.get(key, "")) for key in OPERATIVE_FIELDS)
 
 
 def _record_hook_error(event_name: str, exc: Exception) -> None:

@@ -33,17 +33,27 @@ def check_exemptions():
 
     roots = [tempfile.gettempdir()]
     tmp = Path(tempfile.gettempdir()).as_posix()
+    project = "D:/work/some-project"
 
-    def exempt(command):
-        return targets_are_exempt(command, roots)
+    def exempt(command, base_dir=project):
+        return targets_are_exempt(command, roots, base_dir=base_dir)
 
-    # Cleaning up after itself is what an agent does all day.
+    # Cleaning up after itself is what an agent does all day, and it writes
+    # that cleanup every way a shell allows.
     assert exempt(f'rm -rf "{tmp}/claude/session/scratchpad"')
     assert exempt(f"rm -rf {tmp}/a {tmp}/b")
-    # Built out of a variable the same command assigns.
-    assert exempt(f'SP="{tmp}/claude/abc"; rm -rf "$SP/ziptest"')
+    assert exempt(f'SP="{tmp}/claude/abc"; rm -rf "$SP/ziptest"')   # own variable
+    assert exempt('W="$TEMP/probe"; rm -rf "$W"')                   # the temp var
+    assert exempt("rm -rf %TEMP%/probe")                            # the Windows one
+    assert exempt(f'cd "{tmp}/audit" && rm -rf hsf')                # relative after cd
     # Reading a file elsewhere is fine — what matters is what gets deleted.
     assert exempt(f'SP="{tmp}/a"; rm -rf "$SP/t"; unzip D:/proj/x.zip')
+
+    # A relative target is resolved, not waved through: the same line is exempt
+    # under a scratch directory and blocked under a project.
+    assert not exempt("rm -rf build")
+    assert not exempt(f'cd "{project}" && rm -rf src')
+    assert not exempt("cd /etc && rm -rf x")
 
     # A target outside the scratch roots is never exempt...
     assert not exempt("rm -rf /important/data")
@@ -51,11 +61,10 @@ def check_exemptions():
     assert not exempt(f"echo {tmp}; rm -rf /etc")      # mentioning one proves nothing
     assert not exempt(f"rm -rf {tmp}est")              # nor does sharing a prefix
 
-    # A target that cannot be resolved fails the check rather than passing it.
-    assert not exempt("rm -rf $HOME/stuff")
-    assert not exempt("rm -rf %USERPROFILE%/x")
-    assert not exempt("rm -rf build")
+    # A target that cannot be resolved at all fails the check.
+    assert not exempt("rm -rf $OTHER/stuff")
     assert not exempt('SP="/etc"; rm -rf "$SP/x"')
+    assert not exempt("rm -rf build", base_dir="")     # nothing to resolve against
 
     # A safe rm sitting next to something catastrophic is not a cleanup: the
     # exemption must not become a way to smuggle one past guard_mode.
