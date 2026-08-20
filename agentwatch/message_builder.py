@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import Any
 
 from agentwatch.classifier import notification_type
@@ -42,10 +42,73 @@ NOTIFICATION_KIND = {
 }
 
 
+def _repair_mojibake(path: str) -> str:
+    """Recover a path mangled by a UTF-8/ANSI round trip, when it checks out.
+
+    Some payloads arrive with the cwd already double-encoded -- on this machine
+    "项目" comes through as "椤圭洰" for roughly one event in ten.  Re-encoding
+    through the codepage that mangled it recovers the original, and the result
+    is only kept when it names a path that actually exists, so a wrong guess
+    cannot stick.
+    """
+    try:
+        if Path(path).exists():
+            return path
+    except Exception:
+        return path
+    for codepage in ("mbcs", "gbk"):
+        try:
+            candidate = path.encode(codepage).decode("utf-8")
+            if candidate != path and Path(candidate).exists():
+                return candidate
+        except (LookupError, UnicodeError, OSError, ValueError):
+            continue
+    return path
+
+
+def _repo_root(start: str) -> Path | None:
+    """Nearest ancestor of *start* holding a .git, or None."""
+    try:
+        here = Path(start).resolve()
+    except Exception:
+        return None
+    for candidate in (here, *here.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
 def project_name(raw: dict[str, Any] | None) -> str:
-    """Short project label for the notification title, from the session cwd."""
+    """Short project label for the notification title.
+
+    The session cwd is wherever the agent happens to be working, which is
+    often several levels inside the repo -- its last segment gives labels like
+    "tools", "api" or a dated task folder, none of which say which project
+    pushed.  The repository root does, so that is the label; a deeper cwd is
+    appended so two sessions in one monorepo stay distinguishable.
+    """
     cwd = (raw or {}).get("cwd", "")
-    return PurePath(cwd).name if cwd else ""
+    if not cwd:
+        return ""
+    cwd = _repair_mojibake(cwd)
+
+    root = _repo_root(cwd)
+    if root is not None:
+        label, here = root.name, PurePath(cwd).name
+    else:
+        # Not a repo: the parent names the project far more often than the
+        # leaf does -- "PLTR/tools" rather than a bare "tools".
+        named = [part for part in PurePath(cwd).parts[1:] if part]
+        if not named:
+            return PurePath(cwd).drive or ""
+        label, here = (named[-2] if len(named) > 1 else named[-1]), named[-1]
+
+    if not label:
+        return PurePath(cwd).drive or ""
+    # Clip the leaf, never the project: the project is the point of the label.
+    if here and here != label:
+        label = f"{label}/{_clip(here, 16)}"
+    return label
 
 
 def _clip(text: str, limit: int = 60) -> str:

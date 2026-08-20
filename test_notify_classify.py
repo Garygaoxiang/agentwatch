@@ -22,12 +22,55 @@ def ask(multi, options, question="pick"):
                                           "options": [{"label": o} for o in options]}]}}
 
 
+def check_project_labels():
+    """The label must name the project, not wherever the agent happens to stand.
+
+    The session cwd is often several levels inside a repo, so its last segment
+    alone gives labels like "tools", "api" or a dated task folder -- with
+    several sessions pushing to one phone, none of those say who called.
+    """
+    import tempfile
+    from agentwatch.message_builder import project_name
+
+    def label(cwd):
+        return project_name({"cwd": str(cwd)})
+
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "myproj"
+        (repo / ".git").mkdir(parents=True)
+        deep = repo / "apps" / "api"
+        deep.mkdir(parents=True)
+
+        # Inside a repo the root names the project; the leaf keeps two sessions
+        # in one monorepo apart.
+        assert label(deep) == "myproj/api", label(deep)
+        assert label(repo) == "myproj", label(repo)
+
+        # The project survives clipping even when the leaf is long -- it is the
+        # part of the label that carries the meaning.
+        long_leaf = repo / ("260819-083-a-very-long-task-folder-name")
+        long_leaf.mkdir()
+        assert label(long_leaf).startswith("myproj/"), label(long_leaf)
+        assert len(label(long_leaf)) < len(str(long_leaf))
+
+        # Outside a repo the parent still names the project better than the
+        # leaf: "plain/tools", never a bare "tools".
+        plain = Path(tmp) / "plain" / "tools"
+        plain.mkdir(parents=True)
+        assert label(plain) == "plain/tools", label(plain)
+
+    # No cwd, no label -- the title is left alone rather than prefixed with junk.
+    assert project_name({}) == ""
+    assert project_name(None) == ""
+
+
 def main():
     # Which project the push came from.
-    assert project_name(CWD) == Path(CWD["cwd"]).name
+    check_project_labels()
+    assert project_name(CWD) == "agentwatch", project_name(CWD)
     assert project_name({}) == ""
     title = build_message("task_done", {}, raw=CWD)["title"]
-    assert title.startswith("[" + Path(CWD["cwd"]).name + "]"), title
+    assert title.startswith("[agentwatch]"), title
 
     # Finished vs still wants something from you.
     done = describe_request({**CWD, "hook_event_name": "Stop",
