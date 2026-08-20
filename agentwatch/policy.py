@@ -40,6 +40,101 @@ def _contains(text: str, literal: str) -> bool:
     return bool(literal.strip()) and bool(_boundary_pattern(literal).search(text))
 
 
+# "dd" on its own is a perfectly ordinary identifier in application code; the
+# disk-writing command always carries an operand.
+CRITICAL_KEYWORDS = {"rm -rf", "sudo rm", "dd if=", "dd of=", "mkfs",
+                     "git reset --hard", "git push --force",
+                     "drop table", "truncate table"}
+
+# The ones a scratch-path exemption must never wave through: a command that
+# cleans a temp directory AND reformats a disk is not a cleanup.
+NON_DELETION_CRITICAL = CRITICAL_KEYWORDS - {"rm -rf", "sudo rm"}
+
+
+# What `rm` was pointed at: its flags, then everything up to the next command
+# separator.  Only deletion is exempted -- mkfs, dd and the SQL statements are
+# never waved through, whatever directory they name.
+_RM_RE = re.compile(
+    r'\brm\b(?P<flags>(?:\s+-{1,2}[^\s;|&]+)*)(?P<targets>(?:\s+(?:"[^"]*"|\'[^\']*\'|[^\s;|&]+))+)'
+)
+
+# VAR=value / VAR="value" / VAR='value', so a cleanup that builds its target
+# out of a variable it just assigned can still be recognised.  Escaped quotes
+# are accepted because the payload reaches us JSON-encoded.
+_ASSIGN_RE = re.compile(r'\b(\w+)=(?:\\?"([^"\\]*)\\?"|\'([^\']*)\'|([^\s;|&]+))')
+
+# Anything still unresolved after substitution: $OTHER, ${OTHER}, %OTHER%.
+_UNRESOLVED_RE = re.compile(r'\$\{?\w+\}?|%\w+%')
+
+
+def _normalise_path(path: str) -> str:
+    """Lower-case, forward-slashed, trailing-slash-free form for comparison."""
+    text = path.strip().strip('"\'').replace('\\"', "").replace("\\", "/")
+    text = text.lower().rstrip("/")
+    drive = re.match(r"^/([a-z])/", text)      # Git Bash spells C:/ as /c/
+    if drive:
+        text = drive.group(1) + ":/" + text[3:]
+    return text
+
+
+def _resolve_inline_vars(text: str) -> str:
+    """Substitute the variables a command assigns to itself."""
+    for match in _ASSIGN_RE.finditer(text):
+        name = match.group(1)
+        value = next((g for g in match.groups()[1:] if g is not None), "")
+        if not value:
+            continue
+        value = value.strip().strip('"\'').replace('\\"', "")
+        text = text.replace("${" + name + "}", value).replace("$" + name, value)
+    return text
+
+
+def targets_are_exempt(raw_text: str, exempt_paths: list[str] | None) -> bool:
+    """Whether every path *rm* is pointed at sits under an exempt root.
+
+    Lets guard_mode ignore scratch-directory cleanup without opening a hole in
+    it.  Three things keep this from becoming a bypass:
+
+    * only `rm` is considered, so naming a temp directory next to an mkfs or a
+      DROP TABLE exempts nothing;
+    * every target of that rm must be inside, never merely one of them;
+    * a target that cannot be resolved to an absolute path -- a bare "build",
+      an unresolved "$OTHER" -- fails the check rather than passing it.
+
+    Reading a file elsewhere is fine: what matters is what gets deleted.
+    """
+    roots = [_normalise_path(e) for e in (exempt_paths or []) if e and e.strip()]
+    if not roots:
+        return False
+
+    text = _resolve_inline_vars(raw_text)
+
+    # A safe rm sitting next to something catastrophic is not a cleanup.
+    if any(_contains(text, kw) for kw in NON_DELETION_CRITICAL):
+        return False
+
+    invocations = list(_RM_RE.finditer(text))
+    if not invocations:
+        return False        # nothing recognised as a deletion to vouch for
+
+    for invocation in invocations:
+        targets = re.findall(
+            r'"[^"]*"|\'[^\']*\'|[^\s;|&]+', invocation.group("targets")
+        )
+        if not targets:
+            return False
+        for target in targets:
+            if _UNRESOLVED_RE.search(target):
+                return False        # could point anywhere
+            normalised = _normalise_path(target)
+            if not re.match(r"^(?:[a-z]:/|/)", normalised):
+                return False        # relative target, cannot be vouched for
+            if not any(normalised == root or normalised.startswith(root + "/")
+                       for root in roots):
+                return False
+    return True
+
+
 def evaluate_danger(tool_name: str, raw_text: str, risk_policy: dict[str, Any]) -> dict[str, Any] | None:
     """Check whether *raw_text* matches any dangerous patterns.
 
@@ -101,11 +196,7 @@ def evaluate_danger(tool_name: str, raw_text: str, risk_policy: dict[str, Any]) 
     # an uppercase one can never match and silently drops out of the set.
     # 极高 is reserved for the unrecoverable: DROP/TRUNCATE discard a table
     # outright, while DELETE FROM is routine row maintenance and sits at 高.
-    # "dd" on its own is a perfectly ordinary identifier in application code;
-    # the disk-writing command always carries an operand.
-    critical_keywords = {"rm -rf", "sudo rm", "dd if=", "dd of=", "mkfs",
-                         "git reset --hard", "git push --force",
-                         "drop table", "truncate table"}
+    critical_keywords = CRITICAL_KEYWORDS
     high_keywords = {"sudo", "git push", "git clean", "chmod", "chown", "killall", "delete from",
                      ".env", ".ssh", "id_rsa", "id_ed25519", "token", "credentials", "private_key",
                      "secrets", ".pem", ".key"}

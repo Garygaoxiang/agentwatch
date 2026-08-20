@@ -13,7 +13,18 @@ def read_stdin_json() -> dict[str, Any] | None:
     """Read JSON from stdin. Returns None when stdin is empty or unparseable."""
     if sys.stdin.isatty():
         return None
-    raw = sys.stdin.read().strip()
+    # Decode leniently at the boundary.  Claude Code payloads are not always
+    # valid UTF-8 -- transcript text that survived a lossy decode arrives as
+    # raw surrogate bytes -- and sys.stdin.read() raises on those before the
+    # hook has parsed anything at all.  That is the worst possible place to
+    # fail: nothing is logged, nothing is pushed, and under guard_mode the
+    # operation the hook exists to deny simply runs.  Normalising the damage
+    # once, here, also keeps every downstream writer from tripping over it.
+    buffer = getattr(sys.stdin, "buffer", None)
+    if buffer is not None:
+        raw = buffer.read().decode("utf-8", errors="replace").strip()
+    else:                                   # already-decoded stream (tests)
+        raw = sys.stdin.read().strip()
     if not raw:
         return None
     try:
@@ -50,8 +61,12 @@ def _sanitise_text(text: str) -> str:
 
 
 def url_encode(text: str) -> str:
-    """Percent-encode *text* for use in a Bark URL path segment."""
-    return quote(text, safe="")
+    """Percent-encode *text* for use in a Bark URL path segment.
+
+    errors="replace" because payload text can carry lone surrogates, and a
+    notifier that raises here loses the notification entirely.
+    """
+    return quote(text, safe="", errors="replace")
 
 
 def mask_key(key: str) -> str:

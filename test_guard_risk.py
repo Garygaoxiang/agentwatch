@@ -26,6 +26,106 @@ def risk_of(command, tool="Bash"):
     return found["risk"] if found else None
 
 
+def check_exemptions():
+    """guard_mode may skip scratch cleanup, but must not become a way around itself."""
+    import tempfile
+    from agentwatch.policy import targets_are_exempt
+
+    roots = [tempfile.gettempdir()]
+    tmp = Path(tempfile.gettempdir()).as_posix()
+
+    def exempt(command):
+        return targets_are_exempt(command, roots)
+
+    # Cleaning up after itself is what an agent does all day.
+    assert exempt(f'rm -rf "{tmp}/claude/session/scratchpad"')
+    assert exempt(f"rm -rf {tmp}/a {tmp}/b")
+    # Built out of a variable the same command assigns.
+    assert exempt(f'SP="{tmp}/claude/abc"; rm -rf "$SP/ziptest"')
+    # Reading a file elsewhere is fine — what matters is what gets deleted.
+    assert exempt(f'SP="{tmp}/a"; rm -rf "$SP/t"; unzip D:/proj/x.zip')
+
+    # A target outside the scratch roots is never exempt...
+    assert not exempt("rm -rf /important/data")
+    assert not exempt(f"rm -rf {tmp}/a /etc/passwd")   # ...not even one of many
+    assert not exempt(f"echo {tmp}; rm -rf /etc")      # mentioning one proves nothing
+    assert not exempt(f"rm -rf {tmp}est")              # nor does sharing a prefix
+
+    # A target that cannot be resolved fails the check rather than passing it.
+    assert not exempt("rm -rf $HOME/stuff")
+    assert not exempt("rm -rf %USERPROFILE%/x")
+    assert not exempt("rm -rf build")
+    assert not exempt('SP="/etc"; rm -rf "$SP/x"')
+
+    # A safe rm sitting next to something catastrophic is not a cleanup: the
+    # exemption must not become a way to smuggle one past guard_mode.
+    for smuggled in (
+        "mkfs.ext4 /dev/sda1",
+        "dd if=/dev/zero of=/dev/sda",
+        'psql -c "DROP TABLE users"',
+        "git reset --hard",
+    ):
+        assert not exempt(f"rm -rf {tmp}/a; {smuggled}"), smuggled
+
+    # And nothing without a deletion at all is exempt, whatever it names.
+    assert not exempt("dd if=/dev/zero of=/dev/sda")
+    assert not exempt("DROP TABLE users")
+
+
+def check_never_fails_open():
+    """A hook that cannot read its input must not let the operation through.
+
+    Claude Code payloads are not always valid UTF-8: transcript text that
+    survived a lossy decode arrives as raw surrogate bytes. sys.stdin.read()
+    raised on those before the hook parsed anything, so guard_mode silently
+    allowed the very command it exists to deny -- observed live, an rm -rf
+    outside every scratch root ran because the line happened to carry a
+    Chinese echo.
+    """
+    import json
+    import subprocess
+    import sys
+
+    config = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    was_enabled = config["guard_mode"]["enabled"]
+    config["guard_mode"]["enabled"] = True
+    (ROOT / "config.json").write_text(
+        json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        payload = {
+            "session_id": "selftest",
+            "cwd": str(ROOT),
+            "permission_mode": "bypassPermissions",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "selftest",
+            "prompt_id": "selftest-failopen",
+            "tool_input": {
+                # A lone surrogate in the path, plus non-ASCII text: exactly
+                # the shape that used to kill the hook on the way in.
+                "command": 'rm -rf "/not/a/scratch/dir' + chr(0xDCAA) + '" && echo 完成',
+                "description": "probe",
+            },
+        }
+        result = subprocess.run(
+            [sys.executable, "-m", "agentwatch.cli", "hook", "--event", "PreToolUse"],
+            input=json.dumps(payload, ensure_ascii=False).encode("utf-8", "surrogatepass"),
+            capture_output=True, cwd=str(ROOT),
+        )
+    finally:
+        config["guard_mode"]["enabled"] = was_enabled
+        (ROOT / "config.json").write_text(
+            json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    stdout = result.stdout.decode("utf-8", "replace").strip()
+    # Either a printed deny, or exit 2 -- both stop the call. Silence does not.
+    if result.returncode == 2:
+        return
+    assert stdout, "hook stayed silent on a malformed payload: the command would run"
+    decision = json.loads(stdout)["hookSpecificOutput"]["permissionDecision"]
+    assert decision == "deny", decision
+
+
 def main():
     # Everything guard_mode is meant to stop at its default threshold.
     critical = [
@@ -86,12 +186,16 @@ def main():
     assert risk_of("DROP TABLE users") == "极高"
     assert risk_of("TRUNCATE TABLE logs") == "极高"
 
+    check_exemptions()
+    check_never_fails_open()
+
     # Ordinary commands raise nothing at all.
     for command in ("ls -la", "git status", "python -m pytest"):
         assert risk_of(command) is None, command
 
     print("OK - critical ops classify as 极高 regardless of case; "
-          "everyday commands and ordinary code stay below the guard threshold")
+          "everyday commands and ordinary code stay below the guard threshold; "
+          "scratch cleanup exempt without becoming a bypass; never fails open")
 
 
 if __name__ == "__main__":

@@ -188,4 +188,10 @@ def get_guard_mode(config: dict[str, Any]) -> dict[str, Any]:
     gm.setdefault("enabled", False)
     gm.setdefault("action", "deny")
     gm.setdefault("min_risk", "极高")
+    # Agents clean up after themselves constantly, and blocking that is noise
+    # rather than safety.  Defaults to the OS scratch directory; an exemption
+    # only applies when *every* target of the command is inside one of these.
+    if not gm.get("exempt_paths"):
+        import tempfile
+        gm["exempt_paths"] = [tempfile.gettempdir()]
     return gm

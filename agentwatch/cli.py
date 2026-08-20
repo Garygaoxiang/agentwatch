@@ -35,6 +35,7 @@ from agentwatch.event_parser import (
 )
 from agentwatch.classifier import classify, classify_simulated
 from agentwatch.policy import (
+    targets_are_exempt,
     evaluate_danger,
     evaluate_drift,
     evaluate_failure,
@@ -106,13 +107,24 @@ def _hook_diag(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
 
 
-def _emit_decision(payload: dict[str, Any]) -> None:
+def _emit_decision(payload: dict[str, Any]) -> bool:
     """Write a single hook decision JSON object to STDOUT — and nothing else.
 
     Guard mode uses this to DENY a tool call.  It must be the only thing written
     to stdout during the hook so Claude Code can parse the decision cleanly.
+
+    ensure_ascii keeps the output encodable whatever the console codepage and
+    whatever odd characters the payload carried: a decision that cannot be
+    printed is a decision that does not happen, and for a deny that means the
+    operation runs.  Returns whether it was actually written.
     """
-    print(json.dumps(payload, ensure_ascii=False), flush=True)
+    try:
+        print(json.dumps(payload, ensure_ascii=True), flush=True)
+        return True
+    except Exception as exc:
+        print(f"[AgentWatch] ERROR: could not emit hook decision: {exc}",
+              file=sys.stderr, flush=True)
+        return False
 
 
 def _guard_reason(danger_info: dict[str, Any]) -> str:
@@ -226,16 +238,36 @@ def cmd_hook(event_name: str) -> None:
                 and risk_at_least(danger_info.get("risk", "低"), guard.get("min_risk", "极高"))
             )
 
+            # Scratch-directory cleanup is not what guard mode is for.
+            # Judge only what the tool is about to touch.  Not the flattened
+            # event text, which carries cwd and transcript_path; and not the
+            # whole tool_input, whose "description" is model-written prose --
+            # a description mentioning a deletion would be read as a target.
+            _ti = parsed.get("tool_input") or {}
+            target_text = " ".join(
+                str(_ti.get(key, ""))
+                for key in ("command", "file_path", "path", "notebook_path")
+            )
+            if guard_block and targets_are_exempt(target_text, guard.get("exempt_paths")):
+                guard_block = False
+                source = "hook_pretooluse_guard_exempt"
+                _hook_diag("[AgentWatch] Guard exemption: all targets are in a scratch path.")
+
             if guard_block:
                 final_type = "guard_blocked"
                 source = "hook_pretooluse_guard_blocked"
-                _emit_decision({
+                emitted = _emit_decision({
                     "hookSpecificOutput": {
                         "hookEventName": "PreToolUse",
                         "permissionDecision": "deny",
                         "permissionDecisionReason": _guard_reason(danger_info),
                     }
                 })
+                if not emitted:
+                    # Failing open would run the very operation guard mode
+                    # exists to stop.  Exit 2 blocks the call on its own.
+                    _record_hook_error(event_name, RuntimeError("guard deny not emitted"))
+                    raise SystemExit(2)
                 _hook_diag(f"[AgentWatch] Guard mode DENIED a {danger_info.get('risk')} operation.")
             elif danger_info:
                 final_type = "danger"
